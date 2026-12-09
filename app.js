@@ -522,6 +522,7 @@
     setRatio((s.opts && s.opts[0][3] && s.opts[0][3].ratio) || s.ratio);
     st.landscape = isLand(); // khung theo chiều máy đang cầm, mọi loại cảnh
     st.assist = { s, main, hz, phase: 'place', opt: s.opts ? s.opts[0] : null, dir: null, pts: [], hzPts: [], box: null, placed: {}, ok: false, lost: false };
+    if (main && main.face) startAuto(st.assist);
     syncTouch();
     renderGuideChips(); renderRatioChips(); renderItemChips(); showTip(); renderAssistOpts(); updateAssist(); draw();
   }
@@ -621,7 +622,7 @@
     const a = st.assist, R = cropRect();
     if (it.kind === 'line' && a.main) a.hzPts = [{ x: R.x + R.w * 0.3, y }, { x: R.x + R.w * 0.7, y }];
     else {
-      setSubject(x, y);
+      setSubject(x, y); a.auto = 'off';
       if (it.kind === 'box' && !a.box) { const d = it.face ? 0.14 * R.h : 0.25 * Math.min(R.w, R.h); a.box = { w: d, h: d }; }
     }
     a.placed[it.id] = true;
@@ -666,7 +667,9 @@
     let msg, ok = false;
     if (a.phase === 'place') {
       const next = picked(a).find((it) => !a.placed[it.id]);
-      msg = next ? `Kéo nút "${next.name}" ${next.place}`
+      msg = a.auto === 'loading' && next === a.main ? 'Đang tải bộ nhận diện người (chỉ lần đầu)… hoặc kéo nút vào mặt bằng tay'
+        : a.auto === 'on' && next === a.main ? 'Hướng máy về phía người được chụp — app sẽ tự nhận ra (hoặc kéo nút vào mặt)'
+        : next ? `Kéo nút "${next.name}" ${next.place}`
         : a.box ? `Kéo chấm ở góc ô cho vừa ${a.main.noun}, rồi bấm "Xong"` : 'Chỉnh lại cho khớp, rồi bấm "Xong"';
     } else if (a.phase === 'dist') {
       a.p = subjectPoint(a);
@@ -679,9 +682,18 @@
       // chân trời cắt ngang đầu/cổ: chân trời luôn nằm ngang tầm máy, nên hạ máy thì nó tụt xuống thân người
       const hy = a.main && a.main.face && a.hzPts.length ? avgPt(a.hzPts).y : null, hh = o && o.body ? o.body * R.h : 0;
       const cut = hy != null && hy > p.y - 0.6 * hh && hy < p.y + hh;
-      if (a.lost) msg = 'Mất dấu chủ thể — chạm lại vào chủ thể để bám tiếp';
+      // tự nhận diện đo được cỡ đầu liên tục → đúng chỗ rồi mới tới tiến/lùi, rồi mép khung cắt người
+      // lệch cỡ quá xa thì tiến/lùi TRƯỚC — đi lại xong chỗ của người trong khung đằng nào cũng đổi
+      const auto = a.auto === 'on' && !a.lost, k = auto ? distK(a) : 1, adv = auto && a.lm ? Pose.advise(a.lm, R, a.opt[0], a.face) : null;
+      a.far = auto && (k > 1.6 || k < 0.6);
+      if (a.far) { ok = false; msg = `${k > 1 ? 'Tiến lại gần' : 'Lùi ra xa'} cho người vừa viền nét đứt`; }
+      else if (auto && ok && (k > 1.2 || k < 0.83)) { ok = false; msg = `Đúng chỗ — giờ ${k > 1 ? 'tiến lại gần' : 'lùi ra xa'} cho người vừa viền`; }
+      else if (adv && ok && adv.cam) { ok = false; msg = adv.cam; }
+      else if (a.lost && a.auto === 'on') msg = 'Không thấy người — hướng máy về phía người được chụp';
+      else if (a.lost) msg = 'Mất dấu chủ thể — chạm lại vào chủ thể để bám tiếp';
       else if (ok && cut) msg = 'Đúng chỗ — nhưng chân trời cắt ngang đầu: hạ thấp máy (ngồi xuống) cho nó tụt xuống ngang ngực';
       // đúng chỗ rồi mới nhắc canh cỡ — nói cùng lúc thì bảng dài thêm dòng, che mất vòng đích
+      else if (ok && auto) msg = 'Chuẩn rồi — giữ yên máy và bấm chụp!';
       else if (ok) msg = a.s.fit ? 'Đúng chỗ rồi — ' + a.s.fit + ', rồi bấm chụp' : 'Chuẩn rồi — giữ yên máy và bấm chụp!';
       else if (video.classList.contains('mirror')) msg = 'Dịch máy để chấm đi theo mũi tên vào vòng vàng';
       else {
@@ -692,7 +704,8 @@
         const goal = a.s.line ? 'vạch trắng trùng vạch vàng' : a.t.y == null ? 'chấm chạm vạch vàng' : 'chấm vào vòng vàng';
         msg = cap(parts.join(', ')) + ' cho tới khi ' + goal;
       }
-      if (a.lowTex && !a.lost) msg += ' · Chỗ vừa chọn hơi trơn, app khó bám — chạm vào chỗ có chi tiết rõ hơn';
+      a.model = adv && !a.lost ? adv.model : null;
+      if (a.lowTex && !a.lost && !auto) msg += ' · Chỗ vừa chọn hơi trơn, app khó bám — chạm vào chỗ có chi tiết rõ hơn';
       if (a.s.id === 'arch' && st.pitch != null && Math.abs(st.pitch) > 4) msg += ` · Máy đang ngửa/chúc ${Math.abs(st.pitch).toFixed(0)}° — giữ thẳng đứng để cột không chụm vào nhau`;
     }
     if (ok && !a.ok && navigator.vibrate) navigator.vibrate(15);
@@ -701,12 +714,19 @@
     // bước đặt vật: bảng né chủ thể (chưa đặt thì xuống đáy — mắt, điểm nhấn hay nằm 1/3 trên).
     // Ngưỡng 40% chứ không 50%: chấm đổi cỡ nằm ở góc DƯỚI ô, chủ thể giữa khung thì bảng đáy che mất nó
     const sp = a.pts.length ? subjectPoint(a) : null;
-    box.classList.toggle('dock', a.phase === 'place' && !(sp && sp.y > stage.clientHeight * 0.4));
-    const n = a.main && a.main.kind === 'box' ? 3 : 2, step = a.phase === 'place' ? `Bước 1/${n} · Đặt vật` : a.phase === 'dist' ? 'Bước 2/3 · Khoảng cách' : `Bước ${n}/${n} · Căn khung`;
+    // tự nhận diện: bảng đứng yên ở trên thì che đúng đầu người (mắt hay nằm 1/4–1/3 trên) → mặt + vòng đích ở nửa trên thì bảng xuống đáy
+    const autoDock = a.auto === 'on' && a.phase === 'guide' && sp && sp.y < stage.clientHeight * 0.5 && (!a.t || a.t.y == null || a.t.y < stage.clientHeight * 0.5);
+    box.classList.toggle('dock', autoDock || (a.phase === 'place' && !(sp && sp.y > stage.clientHeight * 0.4)));
+    const n = a.main && a.main.kind === 'box' ? 3 : 2, step = a.phase === 'guide' && a.auto === 'on' ? 'Tự nhận diện · Căn khung'
+      : a.phase === 'place' ? `Bước 1/${n} · Đặt vật` : a.phase === 'dist' ? 'Bước 2/3 · Khoảng cách' : `Bước ${n}/${n} · Căn khung`;
     const title = picked(a).map((it) => it.name).join(' + ');
     if ($('asTitle').textContent !== title) $('asTitle').textContent = title;
     if ($('asStep').textContent !== step) $('asStep').textContent = step;
     if ($('asMsg').textContent !== msg) $('asMsg').textContent = msg;
+    const pm = a.phase === 'guide' && a.model ? 'Người mẫu: ' + a.model : '';
+    if ($('asPose').textContent !== pm) $('asPose').textContent = pm;
+    $('asVoice').hidden = !a.auto || a.auto === 'off';
+    sayPose(a);
     // mẹo chỉ hiện lúc chưa đặt chủ thể chính — sau đó bảng thu gọn để chừa chỗ chỉnh ô, và không che vòng đích
     const tip = a.phase === 'place' && !a.placed[picked(a)[0].id] ? [a.s.tip, a.main && a.main.tip, o && o.tip].filter(Boolean).join('\n') : '';
     if ($('asTip').textContent !== tip) $('asTip').textContent = tip;
@@ -760,7 +780,7 @@
     if (a.phase === 'dist' && p) drawFit(ctx, R, a, p);
     if (a.phase === 'guide' && a.t && p) {
       const t = a.t;
-      drawFit(ctx, R, a, t);
+      drawFit(ctx, R, a, a.far ? p : t); // đang tiến/lùi: viền ôm quanh người cho dễ so cỡ
       ctx.setLineDash([8, 6]); ctx.strokeStyle = col; ctx.lineWidth = 2;
       if (t.x == null) { ctx.beginPath(); ctx.moveTo(R.x, t.y); ctx.lineTo(R.x + R.w, t.y); ctx.stroke(); }
       else if (t.y == null) { ctx.beginPath(); ctx.moveTo(t.x, R.y); ctx.lineTo(t.x, R.y + R.h); ctx.stroke(); }
@@ -769,9 +789,13 @@
         ctx.beginPath(); ctx.arc(t.x, t.y, 24, 0, Math.PI * 2);
         ctx.strokeStyle = 'rgba(0,0,0,.4)'; ctx.lineWidth = 6; ctx.stroke(); ctx.strokeStyle = col; ctx.lineWidth = 3; ctx.stroke();
       }
-      if (!a.ok && !a.lost) arrow(ctx, p.x, p.y, t.x == null ? p.x : t.x, t.y == null ? p.y : t.y, col);
+      if (!a.ok && !a.lost && !a.far) arrow(ctx, p.x, p.y, t.x == null ? p.x : t.x, t.y == null ? p.y : t.y, col);
     }
     ctx.globalAlpha = a.lost ? 0.45 : 1;
+    if (a.auto === 'on' && a.box && p && a.phase === 'guide') {
+      ctx.strokeStyle = 'rgba(255,255,255,.55)'; ctx.lineWidth = 1.5;
+      ctx.beginPath(); ctx.roundRect(p.x - a.box.w / 2, p.y - 0.47 * a.box.h, a.box.w, a.box.h, a.box.w * 0.3); ctx.stroke();
+    }
     if (a.hzPts.length) hline(ctx, R, avgPt(a.hzPts).y);
     if (p) {
       if (a.s.line) hline(ctx, R, p.y);
@@ -801,6 +825,7 @@
     const inBox = a.phase === 'place' && p && a.box && Math.abs(x - p.x) < a.box.w / 2 && Math.abs(y - p.y) < a.box.h / 2;
     if (a.phase === 'place' && a.box && p && Math.hypot(x - p.x - a.box.w / 2, y - p.y - a.box.h / 2) < 28) drag = 'size';
     else if (a.hzPts.length && Math.abs(y - avgPt(a.hzPts).y) < 24 && !inBox) drag = 'hz';
+    else if (a.auto === 'on' && a.phase === 'guide') return;
     else drag = 'main';
     if (a.phase === 'place') $('assist').classList.add('ghost');
     dragTo(x, y);
@@ -870,12 +895,87 @@
     const a = st.assist;
     if (!a || a.phase === 'place' || drag || !$('cam').classList.contains('on') || !video.videoWidth || document.hidden) return;
     const f = grab(); if (!f) return;
-    const tracked = a.pts.filter((p) => p.tpl);
+    const tracked = a.auto === 'on' ? [] : a.pts.filter((p) => p.tpl);
     tracked.forEach((p) => trackPoint(f, p));
     a.hzPts.filter((p) => p.tpl).forEach((p) => trackPoint(f, p));
-    a.lost = tracked.length > 0 && tracked.every((p) => p.lost);
+    if (a.auto !== 'on') a.lost = tracked.length > 0 && tracked.every((p) => p.lost);
     updateAssist(); draw();
   }, 90);
+
+  // ---------- Tự nhận diện người (pose.js = MediaPipe Pose, chạy trên máy) ----------
+  // a.auto: loading → on (máy tự đặt + bám mắt, đo cỡ đầu) | off (tải lỗi hoặc người dùng tự kéo nút)
+  let poseNet = null;
+  function startAuto(a) {
+    if (!window.Pose) { a.auto = 'off'; return; }
+    a.auto = 'loading'; a.miss = 0; a.hits = 0;
+    Pose.load().then((pl) => { poseNet = pl; if (a.auto === 'loading') a.auto = 'on'; if (st.assist === a) updateAssist(); })
+      .catch(() => {
+        if (a.auto !== 'loading') return;
+        a.auto = 'off'; if (st.assist === a) { toast('Không tải được bộ nhận diện người — kéo nút vào mặt bằng tay'); updateAssist(); }
+      });
+  }
+  // điểm 0..1 của khung hình video → toạ độ khung ngắm (video phủ kín kiểu cover, camera trước lật gương)
+  function vidPt(q) {
+    const vw = video.videoWidth, vh = video.videoHeight, W = stage.clientWidth, H = stage.clientHeight, sc = Math.max(W / vw, H / vh);
+    const x = (W - vw * sc) / 2 + q.x * vw * sc;
+    return { x: video.classList.contains('mirror') ? W - x : x, y: (H - vh * sc) / 2 + q.y * vh * sc, v: q.v };
+  }
+  setInterval(() => {
+    const a = st.assist;
+    if (!a || a.auto !== 'on' || !poseNet || drag || !$('cam').classList.contains('on') || !video.videoWidth || document.hidden) return;
+    let lm = null; try { lm = Pose.detect(poseNet, video); } catch (e) { return; }
+    lm = lm && lm.map(vidPt);
+    const f = lm && Pose.read(lm);
+    if (!f) {
+      a.hits = 0;
+      if (++a.miss > 8 && a.phase === 'guide' && !a.lost) { a.lost = true; a.lm = null; updateAssist(); draw(); }
+      return;
+    }
+    a.miss = 0; a.lost = false; a.lm = lm; a.face = f;
+    // làm mượt cho chấm và viền khỏi rung theo từng khung hình
+    const p = a.pts[0], s = p ? 0.5 : 1, bh = a.box ? a.box.h + (f.H - a.box.h) * s : f.H;
+    a.pts = [{ x: p ? p.x + (f.eye.x - p.x) * s : f.eye.x, y: p ? p.y + (f.eye.y - p.y) * s : f.eye.y }];
+    a.box = { w: 0.8 * bh, h: bh };
+    // quay mặt hẳn sang một bên thì chừa khoảng trống phía đó; gần chính diện thì bỏ (có vùng đệm cho khỏi nhảy qua lại)
+    if (f.turn < -0.3) a.dir = 'L'; else if (f.turn > 0.3) a.dir = 'R'; else if (Math.abs(f.turn) < 0.12) a.dir = null;
+    if (a.phase === 'place') {
+      // thấy người 3 lần liền mới coi là đã đặt; còn vạch chân trời chưa kéo thì đợi người dùng kéo
+      if (++a.hits < 3) return;
+      a.placed[a.main.id] = true;
+      if (picked(a).every((it) => a.placed[it.id])) { lockOn(); a.lowTex = false; a.phase = 'guide'; }
+      renderAssistOpts();
+    }
+    updateAssist(); draw();
+  }, 100);
+  // Đọc to lời chỉ dáng cho người ĐƯỢC chụp (họ không nhìn thấy màn hình). Câu phải đứng yên ~1,2 s mới đọc
+  // để khỏi đọc dồn khi dáng đang đổi; cùng một câu thì 10 s mới nhắc lại.
+  let voiceOn = false; try { voiceOn = localStorage.getItem('kn-voice') === '1'; } catch (e) {}
+  const voice = { text: '', since: 0, said: '', at: 0, okSaid: false };
+  function speak(t) {
+    if (!window.speechSynthesis) return;
+    const u = new SpeechSynthesisUtterance(t), vi = speechSynthesis.getVoices().find((v) => /^vi/i.test(v.lang));
+    u.lang = 'vi-VN'; if (vi) u.voice = vi; u.rate = 1.05;
+    speechSynthesis.cancel(); speechSynthesis.speak(u);
+  }
+  function sayPose(a) {
+    $('asVoice').classList.toggle('on', voiceOn); $('asVoice').textContent = voiceOn ? '🔊' : '🔈';
+    if (!voiceOn || a.auto !== 'on' || a.phase !== 'guide') return;
+    const now = Date.now(), t = a.model || '';
+    if (t !== voice.text) { voice.text = t; voice.since = now; return; }
+    if (now - voice.since < 1200) return;
+    if (t && (t !== voice.said || now - voice.at > 10000)) { speak(t); voice.said = t; voice.at = now; voice.okSaid = false; }
+    // dáng đã ổn sau khi được nhắc, và máy đã căn xong → báo người mẫu giữ nguyên
+    else if (!t && a.ok && !voice.okSaid) { speak('Đẹp rồi, giữ nguyên nhé'); voice.okSaid = true; voice.said = ''; voice.at = now; }
+  }
+  $('asVoice').onclick = () => {
+    voiceOn = !voiceOn; try { localStorage.setItem('kn-voice', voiceOn ? '1' : '0'); } catch (e) {}
+    if (voiceOn) {
+      // iPhone chỉ cho đọc sau một cú chạm — đọc ngay một câu để mở khoá
+      speak('Đã bật đọc to cho người mẫu');
+      if (window.speechSynthesis && !speechSynthesis.getVoices().some((v) => /^vi/i.test(v.lang))) toast('Máy chưa có giọng tiếng Việt — có thể đọc sai giọng');
+    } else if (window.speechSynthesis) speechSynthesis.cancel();
+    voice.said = ''; updateAssist();
+  };
 
   // Gợi ý khung theo ĐƯỜNG NÉT của cảnh (ảnh xám nhỏ g, rộng w, cao h) — không hiểu nội dung, nên chỉ là gợi ý.
   // Trả { id, why } hoặc null khi cảnh quá trơn.

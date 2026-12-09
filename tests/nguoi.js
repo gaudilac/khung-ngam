@@ -118,6 +118,38 @@ async function makeVideo(b, file) {
   console.log('PASS dáng mẫu:', ps.names.join(' · '), '→', s4.pose);
   await p.screenshot({ path: OUT + '/n5-dan-dang.png' });
 
+  // 4c) AI gợi ý dáng (Gemini GIẢ — chặn request): chưa có khoá → hiện ô dán khoá; có khoá → gửi 1 ảnh nhỏ,
+  // dáng AI chọn lên đầu kèm lý do + mẹo; khoá sai → báo dán lại
+  const reqs = []; let mode = 'ok';
+  await p.setRequestInterception(true);
+  p.on('request', (rq) => {
+    if (!rq.url().includes('generativelanguage.googleapis.com')) return rq.continue();
+    if (rq.method() === 'OPTIONS') return rq.respond({ status: 204, headers: { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*', 'access-control-allow-methods': 'POST' } });
+    reqs.push({ url: rq.url(), key: rq.headers()['x-goog-api-key'], body: JSON.parse(rq.postData()) });
+    const H = { 'access-control-allow-origin': '*', 'content-type': 'application/json' };
+    if (mode === 'bad') return rq.respond({ status: 400, headers: H, body: JSON.stringify({ error: { message: 'API key not valid' } }) });
+    rq.respond({ status: 200, headers: H, body: JSON.stringify({ candidates: [{ content: { parts: [{ text: JSON.stringify({ picks: [{ id: 'sit', why: 'Phía sau có bờ tường thấp để ngồi' }, { id: 'walk', why: 'Lối đi rộng' }], tip: 'Ngồi lệch về bên trái, quay mặt về phía sáng' }) }] } }] }) });
+  });
+  await chip('#asOpts .chip', '🧍'); await sleep(200);
+  await p.click('#psAi'); await sleep(200);
+  assert(await p.evaluate(() => !psKeyBox.hidden), 'chưa có khoá phải hiện ô dán khoá');
+  assert.strictEqual(reqs.length, 0, 'chưa có khoá mà đã gửi ảnh');
+  await p.type('#psKey', 'khoa-thu-123'); await p.click('#psKeySave');
+  await p.waitForFunction(() => /AI chọn/.test(psList.textContent), { timeout: 10000 });
+  const ai = await p.evaluate(() => ({ first: [...document.querySelectorAll('#psList .grow b')].slice(0, 2).map((b) => b.textContent), why: document.querySelector('#psList .grow .ai').textContent, tip: psAiMsg.textContent, keyBox: !psKeyBox.hidden }));
+  const rq0 = reqs[0], part = rq0.body.contents[0].parts;
+  assert(/gemini/.test(rq0.url) && rq0.key === 'khoa-thu-123' && part[1].inline_data.mime_type === 'image/jpeg' && part[1].inline_data.data.length > 1000, 'request sai');
+  assert(/Toàn thân/.test(part[0].text), 'lời nhắn phải nói kiểu chụp đang chọn');
+  assert(/^Ngồi/.test(ai.first[0]) && /^Đang bước đi/.test(ai.first[1]) && /bờ tường/.test(ai.why) && /Ngồi lệch/.test(ai.tip) && !ai.keyBox, JSON.stringify(ai));
+  console.log('PASS AI gợi ý dáng:', ai.first.join(' · '), '|', ai.why, '|', ai.tip, '| ảnh gửi', Math.round(part[1].inline_data.data.length * 0.75 / 1024), 'KB');
+  await p.screenshot({ path: OUT + '/n6-ai-goi-y.png' });
+  mode = 'bad'; await p.click('#psAi');
+  await p.waitForFunction(() => /Khoá Gemini không dùng được/.test(psAiMsg.textContent), { timeout: 10000 });
+  assert(await p.evaluate(() => !psKeyBox.hidden));
+  console.log('PASS khoá sai → báo dán lại khoá');
+  await p.evaluate(() => (psheet.hidden = true));
+  await p.setRequestInterception(false);
+
   // 5) chạm vào khung ngắm không giành chủ thể khỏi máy
   const r = await p.evaluate(() => { const r = stage.getBoundingClientRect(); return { x: r.left, y: r.top, w: r.width, h: r.height }; });
   await p.touchscreen.tap(r.x + r.w * 0.8, r.y + r.h * 0.8); await sleep(400);

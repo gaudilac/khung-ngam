@@ -1,0 +1,131 @@
+// Kiểm tự nhận diện người (pose.js + app.js) bằng camera giả dựng từ ẢNH NGƯỜI THẬT.
+// Repo public nên không giữ ảnh người: truyền đường dẫn ảnh qua ANH (người đứng toàn thân, nhìn thẳng, vai thẳng góc máy) —
+// ảnh đã dùng: https://commons.wikimedia.org/wiki/File:Full_body_portrait_of_a_woman_standing_in_front_of_a_tree_with_light_coloured_flowers_(AM_76050-2).jpg
+// (bản phim âm → AM=1 để đảo màu). Cần mạng: thư viện + model tải từ CDN như trên máy người dùng.
+// ANH=/đường/dẫn/full.jpg AM=1 NODE_PATH="../web_task/node_modules" node tests/nguoi.js   (cần server 8765)
+const puppeteer = require('puppeteer');
+const fs = require('fs'), os = require('os'), assert = require('assert');
+const OUT = process.env.OUT || os.tmpdir() + '/khung-ngam-test'; fs.mkdirSync(OUT, { recursive: true });
+const URL = process.env.URL || 'http://localhost:8765/';
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+if (!process.env.ANH) { console.log('Thiếu ANH=<ảnh người> — bỏ qua'); process.exit(0); }
+
+// ảnh → video y4m dọc 480×640 (ảnh đặt giữa, viền xám), 30 khung giống nhau; trả vị trí ảnh trong video để đối chiếu
+async function makeVideo(b, file) {
+  const W = 480, H = 640, p = await b.newPage();
+  const src = 'data:image/jpeg;base64,' + fs.readFileSync(process.env.ANH).toString('base64');
+  const r = await p.evaluate(async (src, W, H, inv) => {
+    const im = new Image(); im.src = src; await im.decode();
+    const c = document.createElement('canvas'); c.width = W; c.height = H; const x = c.getContext('2d');
+    x.fillStyle = '#777'; x.fillRect(0, 0, W, H);
+    const k = Math.min(W / im.width, H / im.height), w = im.width * k, h = im.height * k, ox = (W - w) / 2, oy = (H - h) / 2;
+    if (inv) x.filter = 'invert(1)';
+    x.drawImage(im, ox, oy, w, h);
+    return { rgba: Array.from(x.getImageData(0, 0, W, H).data), k, ox, oy };
+  }, src, W, H, !!process.env.AM);
+  await p.close();
+  const Y = Buffer.alloc(W * H), U = Buffer.alloc(W * H / 4), V = Buffer.alloc(W * H / 4), d = r.rgba;
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    const i = (y * W + x) * 4; Y[y * W + x] = Math.round(0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2]);
+    if (!(x & 1) && !(y & 1)) { const j = (y / 2) * (W / 2) + x / 2; U[j] = Math.round(128 - 0.169 * d[i] - 0.331 * d[i + 1] + 0.5 * d[i + 2]); V[j] = Math.round(128 + 0.5 * d[i] - 0.419 * d[i + 1] - 0.081 * d[i + 2]); }
+  }
+  const fd = fs.openSync(file, 'w');
+  fs.writeSync(fd, `YUV4MPEG2 W${W} H${H} F30:1 Ip A1:1 C420jpeg\n`);
+  for (let t = 0; t < 30; t++) { fs.writeSync(fd, 'FRAME\n'); fs.writeSync(fd, Y); fs.writeSync(fd, U); fs.writeSync(fd, V); }
+  fs.closeSync(fd);
+  return { W, H, k: r.k, ox: r.ox, oy: r.oy };
+}
+
+(async () => {
+  const b0 = await puppeteer.launch({ headless: 'new' });
+  const vid = OUT + '/nguoi.y4m', geo = await makeVideo(b0, vid); await b0.close();
+  const b = await puppeteer.launch({ headless: 'new', args: ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream', '--use-file-for-fake-video-capture=' + vid] });
+  const p = await b.newPage();
+  const errs = [];
+  p.on('pageerror', (e) => errs.push('pageerror ' + e.message));
+  // giả giọng đọc: ghi lại câu đã đọc
+  await p.evaluateOnNewDocument(() => {
+    window.__said = [];
+    // speechSynthesis là getter chỉ đọc: gán thẳng bị bỏ qua im lặng
+    Object.defineProperty(window, 'speechSynthesis', { value: { getVoices: () => [{ lang: 'vi-VN', name: 'giả' }], cancel() {}, speak(u) { window.__said.push(u.text); } } });
+    window.SpeechSynthesisUtterance = function (t) { this.text = t; };
+  });
+  await p.setViewport({ width: 390, height: 844, deviceScaleFactor: 2, isMobile: true, hasTouch: true });
+  await p.goto(URL, { waitUntil: 'networkidle0' });
+  await p.waitForFunction(() => !document.getElementById('shutter').disabled, { timeout: 8000 });
+  await sleep(500);
+  const chip = (sel, txt) => p.evaluate((s, t) => [...document.querySelectorAll(s)].find((c) => c.textContent.startsWith(t)).click(), sel, txt);
+  const trang = () => p.evaluate(() => { const a = KN.st.assist; return { auto: a.auto, phase: a.phase, step: asStep.textContent, msg: asMsg.textContent, pose: asPose.textContent, p: a.pts[0], box: a.box, dir: a.dir, voice: !asVoice.hidden }; });
+
+  // 1) chọn Người → tự tải bộ nhận diện → tự đặt chủ thể, KHÔNG cần kéo nút
+  await chip('#scenes .chip', 'Người');
+  const s0 = await trang();
+  assert.strictEqual(s0.auto, 'loading', 'chọn Người phải bắt đầu tải bộ nhận diện');
+  assert(/Đang tải bộ nhận diện/.test(s0.msg), s0.msg);
+  const t0 = Date.now();
+  await p.waitForFunction(() => KN.st.assist.phase === 'guide', { timeout: 90000 });
+  console.log('PASS tự nhận ra người và sang bước căn khung sau', ((Date.now() - t0) / 1000).toFixed(1), 's');
+  await sleep(600);
+  const s1 = await trang();
+  assert(/Tự nhận diện/.test(s1.step), s1.step);
+  // 2) chấm nằm giữa hai mắt: mắt ở (498, 300) của ảnh 960×1264 (số đo của tests/pose.test.js)
+  const want = await p.evaluate((g) => {
+    const vw = video.videoWidth, vh = video.videoHeight, W = stage.clientWidth, H = stage.clientHeight, sc = Math.max(W / vw, H / vh);
+    const vx = (g.ox + 498 * g.k) / g.W, vy = (g.oy + 300 * g.k) / g.H;
+    return { x: (W - vw * sc) / 2 + vx * vw * sc, y: (H - vh * sc) / 2 + vy * vh * sc, head: 130 * g.k / g.H * vh * sc };
+  }, geo);
+  const off = Math.hypot(s1.p.x - want.x, s1.p.y - want.y);
+  assert(off < 0.3 * want.head, `chấm lệch mắt ${off.toFixed(1)}px (đầu ${want.head.toFixed(0)}px)`);
+  assert(Math.abs(s1.box.h / want.head - 1) < 0.2, `cỡ đầu đo ${s1.box.h.toFixed(0)} vs thật ${want.head.toFixed(0)}`);
+  console.log('PASS chấm trên mắt (lệch', off.toFixed(1), 'px), cỡ đầu', s1.box.h.toFixed(0), '/', want.head.toFixed(0), 'px');
+  assert.strictEqual(s1.pose, '', 'Cận mặt không góp ý dáng');
+  // người đứng xa (đầu nhỏ hơn viền Cận mặt nhiều lần) → bảo tiến lại TRƯỚC khi chỉ lia máy
+  assert(/^Tiến lại gần/.test(s1.msg), s1.msg);
+  await p.screenshot({ path: OUT + '/n1-can-mat.png' });
+
+  // 3) Toàn thân: người đứng nghiêm vai thẳng góc máy → góp ý xoay chéo cho người mẫu; câu chính là việc của người chụp
+  await chip('#asOpts .chip', 'Toàn thân'); await sleep(800);
+  const s2 = await trang();
+  assert(/Người mẫu: Xoay người chéo/.test(s2.pose), s2.pose);
+  assert(!/Mất dấu|Không thấy/.test(s2.msg), s2.msg);
+  console.log('PASS Toàn thân:', s2.msg, '|', s2.pose);
+  await p.screenshot({ path: OUT + '/n2-toan-than.png' });
+
+  // 4) đọc to: nút hiện khi tự nhận diện; bật → đọc câu mở khoá rồi đọc lời chỉ dáng sau khi câu đứng yên
+  assert(s2.voice, 'thiếu nút đọc to');
+  await p.click('#asVoice'); await sleep(2000);
+  const said = await p.evaluate(() => window.__said);
+  assert(said.some((x) => /Xoay người chéo/.test(x)), JSON.stringify(said));
+  await sleep(1500);
+  const said2 = await p.evaluate(() => window.__said.length);
+  assert.strictEqual(said2, said.length, 'cùng một câu không được đọc lặp liên tục');
+  console.log('PASS đọc to:', JSON.stringify(said));
+
+  // 5) chạm vào khung ngắm không giành chủ thể khỏi máy
+  const r = await p.evaluate(() => { const r = stage.getBoundingClientRect(); return { x: r.left, y: r.top, w: r.width, h: r.height }; });
+  await p.touchscreen.tap(r.x + r.w * 0.8, r.y + r.h * 0.8); await sleep(400);
+  const s3 = await trang();
+  assert.strictEqual(s3.auto, 'on'); assert(Math.hypot(s3.p.x - want.x, s3.p.y - want.y) < 0.3 * want.head, 'chạm làm chấm nhảy');
+  console.log('PASS chạm khung ngắm không làm mất tự nhận diện');
+
+  // 6) chụp: bối cảnh gam màu nhận ô mặt
+  await p.click('#shutter'); await sleep(1500);
+  const shot = await p.evaluate(() => KN.shot());
+  assert(shot.main === 'person' && shot.box && shot.box.w > 0, JSON.stringify(shot));
+  console.log('PASS ảnh chụp mang ô mặt cho gợi ý màu');
+
+  // 7) khổ máy tính
+  const p2 = await b.newPage();
+  await p2.setViewport({ width: 1366, height: 820 });
+  await p2.goto(URL, { waitUntil: 'networkidle0' });
+  await p2.waitForFunction(() => !document.getElementById('shutter').disabled, { timeout: 8000 });
+  await p2.evaluate(() => [...document.querySelectorAll('#scenes .chip')].find((c) => c.textContent.startsWith('Người')).click());
+  await p2.waitForFunction(() => KN.st.assist.phase === 'guide', { timeout: 90000 });
+  await p2.evaluate(() => [...document.querySelectorAll('#asOpts .chip')].find((c) => c.textContent.startsWith('Bán thân')).click());
+  await sleep(800);
+  await p2.screenshot({ path: OUT + '/n3-may-tinh.png' });
+
+  assert.deepStrictEqual(errs, []);
+  console.log('\nTất cả PASS — ảnh ở', OUT);
+  await b.close();
+})().catch((e) => { console.error('FAIL', e.message); process.exit(1); });

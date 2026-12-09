@@ -155,9 +155,10 @@
     return { name: p.name, done: true };
   }
 
-  // ---------- AI xem bối cảnh, chọn dáng (Gemini, khoá của người dùng) ----------
+  // ---------- AI xem bối cảnh, chọn dáng (Gemini qua Apps Script của Meeting Translator) ----------
   // Chỉ chạy khi người dùng bấm nút: gửi 1 ảnh nhỏ của khung đang ngắm. AI chỉ được chọn trong POSES để app còn dẫn từng bước được.
-  const AI_MODELS = ['gemini-3.7-flash', 'gemini-flash-latest']; // model lỗi/ngừng thì thử cái sau
+  // Key Gemini nằm trong Apps Script (UserProperties) của Meeting Translator — trang này chỉ dùng URL + token mà Meeting Translator
+  // đã lưu ở localStorage 'mt.connection' (cùng tên miền gaudilac.github.io nên đọc được), không bao giờ cầm key.
   const OPT_NAME = { face: 'Cận mặt', half: 'Bán thân', full: 'Toàn thân', env: 'Người nhỏ trong cảnh' };
   function aiPrompt(opt) {
     const list = POSES.filter((p) => p.for.includes(opt)).map((p) => `- ${p.id}: ${p.name} — ${p.when}`).join('\n');
@@ -175,29 +176,20 @@ Nói trái/phải thì theo phía NGƯỜI CẦM MÁY nhìn vào ảnh. Không t
       .slice(0, 3).map((p) => ({ id: p.id, why: String(p.why || '').slice(0, 120) }));
     return picks.length ? { picks, tip: String((j && j.tip) || '').slice(0, 200) } : null;
   }
-  async function askAI(key, jpegB64, opt) {
-    let last = null;
-    for (const m of AI_MODELS) {
-      const ac = new AbortController(), timer = setTimeout(() => ac.abort(), 30000); // trần thời gian: mạng yếu ngoài trời
-      try {
-        const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${m}:generateContent`, {
-          method: 'POST', signal: ac.signal, headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key },
-          body: JSON.stringify({ contents: [{ parts: [{ text: aiPrompt(opt) }, { inline_data: { mime_type: 'image/jpeg', data: jpegB64 } }] }],
-            generationConfig: { responseMimeType: 'application/json', temperature: 0.4 } }),
-        });
-        const j = await r.json().catch(() => ({}));
-        if (r.status === 400 || r.status === 401 || r.status === 403) { const e = new Error('key'); e.detail = j.error && j.error.message; throw e; }
-        if (!r.ok) { last = new Error('http ' + r.status); continue; }
-        const text = ((((j.candidates || [])[0] || {}).content || {}).parts || []).map((p) => p.text || '').join('');
-        const res = aiParse(text, opt);
-        if (res) return res;
-        last = new Error('parse');
-      } catch (e) {
-        if (e.message === 'key') throw e;
-        last = e.name === 'AbortError' ? new Error('timeout') : e;
-      } finally { clearTimeout(timer); }
-    }
-    throw last || new Error('fail');
+  const aiErr = (code, msg) => Object.assign(new Error(code), { code, detail: msg });
+  async function askAI(conn, jpegB64, opt) {
+    const ac = new AbortController(), timer = setTimeout(() => ac.abort(), 45000); // Apps Script + Gemini có thể mất 10–20 s
+    let r;
+    try {
+      // text/plain: application/json làm trình duyệt gửi preflight OPTIONS mà Apps Script không trả lời → lỗi CORS
+      r = await fetch(conn.url, { method: 'POST', redirect: 'follow', signal: ac.signal, headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+        body: JSON.stringify({ action: 'vision', token: conn.token, prompt: aiPrompt(opt), image: jpegB64, mimeType: 'image/jpeg' }) });
+    } catch (e) { throw aiErr(e.name === 'AbortError' ? 'TIMEOUT' : 'NETWORK'); } finally { clearTimeout(timer); }
+    let j; try { j = JSON.parse(await r.text()); } catch (e) { throw aiErr('BAD_DEPLOY'); } // script trả HTML = deploy sai quyền
+    if (!j.ok) throw aiErr(j.error || 'UNKNOWN', j.message);
+    const res = aiParse(j.text, opt);
+    if (!res) throw aiErr('PARSE');
+    return res;
   }
 
   root.Pose = { load, detect, read, advise, angle, coach, POSES, I, aiPrompt, aiParse, askAI };

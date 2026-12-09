@@ -49,6 +49,7 @@
   .grow { display: flex; gap: 12px; align-items: center; width: 100%; text-align: left; padding: 8px; border-radius: 12px; border: 1px solid transparent; }
   .grow.on { border-color: var(--accent); }
   .grow canvas { width: 60px; height: 76px; flex: none; border-radius: 6px; }
+  .grow canvas.fig { width: 78px; height: 104px; }
   .grow b { display: block; font-weight: 600; } .grow b .sug { color: var(--accent); font-size: 12px; }
   .grow small { display: block; color: var(--muted); font-size: 12.5px; line-height: 1.4; margin-top: 2px; }
   .chip .cyc { opacity: .7; margin-left: 4px; }
@@ -273,6 +274,11 @@
   <div class="sheet" id="gsheet" hidden><div class="card">
     <div class="h"><b>Nên chọn khung nào?</b><button id="gsClose" aria-label="Đóng">✕</button></div>
     <div class="gsug" id="gsSug"></div><div id="gsList"></div>
+  </div></div>
+  <div class="sheet" id="psheet" hidden><div class="card">
+    <div class="h"><b>Chọn một dáng cho người mẫu</b><button id="psClose" aria-label="Đóng">✕</button></div>
+    <div class="gsug">Chưa biết chọn gì thì lấy dáng đầu tiên. App sẽ dẫn từng bước — bật 🔈 để đọc to cho người mẫu nghe.</div>
+    <div id="psList"></div><button class="chip" id="psNone" style="margin-top:8px">Bỏ dáng mẫu</button>
   </div></div>
   <div class="controls">
     <div class="chips row ratios" id="ratios"></div>

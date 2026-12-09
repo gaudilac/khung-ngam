@@ -155,5 +155,50 @@
     return { name: p.name, done: true };
   }
 
-  root.Pose = { load, detect, read, advise, angle, coach, POSES, I };
+  // ---------- AI xem bối cảnh, chọn dáng (Gemini, khoá của người dùng) ----------
+  // Chỉ chạy khi người dùng bấm nút: gửi 1 ảnh nhỏ của khung đang ngắm. AI chỉ được chọn trong POSES để app còn dẫn từng bước được.
+  const AI_MODELS = ['gemini-3.7-flash', 'gemini-flash-latest']; // model lỗi/ngừng thì thử cái sau
+  const OPT_NAME = { face: 'Cận mặt', half: 'Bán thân', full: 'Toàn thân', env: 'Người nhỏ trong cảnh' };
+  function aiPrompt(opt) {
+    const list = POSES.filter((p) => p.for.includes(opt)).map((p) => `- ${p.id}: ${p.name} — ${p.when}`).join('\n');
+    return `Bạn là thợ chụp ảnh chân dung. Ảnh đính kèm là khung máy đang ngắm, kiểu chụp: ${OPT_NAME[opt] || opt}.
+Nhìn bối cảnh (chỗ ngồi/dựa được, bậc thềm, tường, nền, trang phục, ánh sáng, khoảng trống) rồi chọn 1–3 dáng HỢP NHẤT, xếp từ hợp nhất, CHỈ trong danh sách:
+${list}
+Trả về JSON đúng dạng: {"picks":[{"id":"<id trong danh sách>","why":"<lý do tiếng Việt, tối đa 15 từ, nói về thứ thấy trong ảnh>"}],"tip":"<một mẹo tiếng Việt tối đa 25 từ cho bối cảnh này: đứng chỗ nào, quay về hướng sáng nào, dùng đạo cụ gì; hoặc chuỗi rỗng>"}
+Nói trái/phải thì theo phía NGƯỜI CẦM MÁY nhìn vào ảnh. Không thấy người trong ảnh thì vẫn chọn theo bối cảnh. Không bịa id ngoài danh sách.`;
+  }
+  // đọc câu trả lời: bỏ id lạ/trùng, cắt câu quá dài — AI vẫn có thể trả sai dù prompt đã dặn
+  function aiParse(text, opt) {
+    let j; try { j = JSON.parse(String(text).replace(/^```(?:json)?\s*|\s*```$/g, '')); } catch (e) { return null; }
+    const ok = new Set(POSES.filter((p) => p.for.includes(opt)).map((p) => p.id)), seenId = new Set();
+    const picks = (Array.isArray(j && j.picks) ? j.picks : []).filter((p) => p && ok.has(p.id) && !seenId.has(p.id) && seenId.add(p.id))
+      .slice(0, 3).map((p) => ({ id: p.id, why: String(p.why || '').slice(0, 120) }));
+    return picks.length ? { picks, tip: String((j && j.tip) || '').slice(0, 200) } : null;
+  }
+  async function askAI(key, jpegB64, opt) {
+    let last = null;
+    for (const m of AI_MODELS) {
+      const ac = new AbortController(), timer = setTimeout(() => ac.abort(), 30000); // trần thời gian: mạng yếu ngoài trời
+      try {
+        const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${m}:generateContent`, {
+          method: 'POST', signal: ac.signal, headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key },
+          body: JSON.stringify({ contents: [{ parts: [{ text: aiPrompt(opt) }, { inline_data: { mime_type: 'image/jpeg', data: jpegB64 } }] }],
+            generationConfig: { responseMimeType: 'application/json', temperature: 0.4 } }),
+        });
+        const j = await r.json().catch(() => ({}));
+        if (r.status === 400 || r.status === 401 || r.status === 403) { const e = new Error('key'); e.detail = j.error && j.error.message; throw e; }
+        if (!r.ok) { last = new Error('http ' + r.status); continue; }
+        const text = ((((j.candidates || [])[0] || {}).content || {}).parts || []).map((p) => p.text || '').join('');
+        const res = aiParse(text, opt);
+        if (res) return res;
+        last = new Error('parse');
+      } catch (e) {
+        if (e.message === 'key') throw e;
+        last = e.name === 'AbortError' ? new Error('timeout') : e;
+      } finally { clearTimeout(timer); }
+    }
+    throw last || new Error('fail');
+  }
+
+  root.Pose = { load, detect, read, advise, angle, coach, POSES, I, aiPrompt, aiParse, askAI };
 })(typeof window !== 'undefined' ? window : globalThis);

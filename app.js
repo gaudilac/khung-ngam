@@ -762,7 +762,14 @@
     const o = a.opt && a.opt[3], arch = a.s.id === 'arch' && a.phase === 'dist';
     if (!c || c.x == null || c.y == null || !(arch || (o && (o.body || o.box)))) return;
     ctx.save(); ctx.beginPath(); ctx.rect(R.x, R.y, R.w, R.h); ctx.clip(); ctx.beginPath();
-    if (arch) ctx.roundRect(c.x - 0.4 * R.w, c.y - 0.45 * R.h, 0.8 * R.w, 0.9 * R.h, 8);
+    const pose = o && o.body && a.pose && Pose.POSES.find((x) => x.id === a.pose);
+    if (pose) {
+      // đã chọn dáng mẫu: viền là chính dáng đó, để canh khung cho cả tay/chân đang tạo dáng (vd dáng ngồi thấp và rộng hơn dáng đứng).
+      // Người ở nửa phải khung thì lật dáng cho thân/chân hướng vào giữa ảnh, không chĩa ra mép
+      const k = o.body * R.h;
+      figPath(ctx, pose, c.x, c.y, k, c.x > R.x + R.w / 2);
+      ctx.lineCap = ctx.lineJoin = 'round'; ctx.strokeStyle = 'rgba(255,255,255,.16)'; ctx.lineWidth = Math.max(6, 0.42 * k); ctx.stroke(); // thân mờ
+    } else if (arch) ctx.roundRect(c.x - 0.4 * R.w, c.y - 0.45 * R.h, 0.8 * R.w, 0.9 * R.h, 8);
     else if (o.body) {
       const h = o.body * R.h, X = (u) => c.x + u * h, Y = (v) => c.y + v * h;
       ctx.ellipse(c.x, Y(-0.03), 0.38 * h, 0.53 * h, 0, 0, Math.PI * 2);
@@ -987,23 +994,29 @@
   };
 
   // Hình người que của dáng mẫu (đơn vị = chiều cao đầu, gốc giữa hai mắt); dáng chỉ cho cận mặt thì phóng to nửa trên
+  // Đường nét người que của dáng mẫu (chỉ dựng path, người gọi tự vẽ): gốc (ox, oy) = giữa hai mắt, k = chiều cao đầu.
+  // Dùng chung cho thẻ chọn dáng và viền canh khung trên khung ngắm. flip = lật ngang.
+  function figPath(cx, p, ox, oy, k, flip) {
+    const g = p.fig, sg = flip ? -1 : 1, X = (q) => ox + sg * q[0] * k, Y = (q) => oy + q[1] * k;
+    const ln = (...qs) => qs.forEach((q, i) => (i ? cx.lineTo(X(q), Y(q)) : cx.moveTo(X(q), Y(q))));
+    const m = (a, b) => [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2], sm = m(g.sL, g.sR), hm = m(g.hL, g.hR);
+    cx.beginPath(); cx.ellipse(ox, oy - 0.03 * k, 0.38 * k, 0.53 * k, sg * (g.tilt || 0) * Math.PI / 180, 0, Math.PI * 2);
+    ln([0, 0.5], sm); ln(g.sL, g.sR); ln(sm, hm); ln(g.hL, g.hR);
+    ln(g.sL, g.eL, g.wL); ln(g.sR, g.eR, g.wR); ln(g.hL, g.kL, g.aL); ln(g.hR, g.kR, g.aR);
+  }
   function drawStick(cx, p, W, H) {
     const g = p.fig, top = -0.8, bot = p.for.includes('full') ? (g.sit ? 5.8 : 7.2) : 3.8;
     const k = Math.min((H - 6) / (bot - top), W / 3.4), ox = W / 2 - (g.sit ? 0.5 * k : 0), X = (q) => ox + q[0] * k, Y = (q) => (q[1] - top) * k + 3;
     const ln = (...qs) => { cx.beginPath(); qs.forEach((q, i) => (i ? cx.lineTo(X(q), Y(q)) : cx.moveTo(X(q), Y(q)))); cx.stroke(); };
-    const m = (a, b) => [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
     cx.lineCap = cx.lineJoin = 'round'; cx.strokeStyle = '#e6e6e6'; cx.lineWidth = Math.max(2, k * 0.16);
+    figPath(cx, p, X([0, 0]), Y([0, 0]), k, false); cx.stroke();
     cx.save(); cx.translate(X([0, 0]), Y([0, 0])); cx.rotate((g.tilt || 0) * Math.PI / 180);
-    cx.beginPath(); cx.ellipse(0, -0.03 * k, 0.38 * k, 0.53 * k, 0, 0, Math.PI * 2); cx.stroke();
     if (!p.for.includes('full')) { // dáng mặt: vẽ mắt + mũi để thấy hướng mặt
       cx.lineWidth = Math.max(1.5, k * 0.08); const n = (g.nose || 0) * k;
       cx.beginPath(); cx.moveTo(-0.2 * k + n * 0.6, 0); cx.lineTo(-0.08 * k + n * 0.6, 0); cx.moveTo(0.08 * k + n * 0.6, 0); cx.lineTo(0.2 * k + n * 0.6, 0);
       cx.moveTo(n, 0.05 * k); cx.lineTo(n + 0.04 * k, 0.22 * k); cx.stroke();
     }
     cx.restore();
-    const sm = m(g.sL, g.sR), hm = m(g.hL, g.hR);
-    ln([0, 0.5], sm); ln(g.sL, g.sR); ln(sm, hm); ln(g.hL, g.hR);
-    ln(g.sL, g.eL, g.wL); ln(g.sR, g.eR, g.wR); ln(g.hL, g.kL, g.aL); ln(g.hR, g.kR, g.aR);
     if (g.sit) { cx.strokeStyle = '#8a8a8a'; ln([-0.9, 3.65], [1.1, 3.65], [1.1, 5.5]); }
   }
   function openPoseSheet() {

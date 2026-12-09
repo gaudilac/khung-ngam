@@ -70,4 +70,52 @@ t('khung cắt mất đỉnh đầu (không phải cận mặt) → nhắc', () 
   const a = P.advise(full, { x: 0, y: 260, w: 960, h: 1000 }, 'full', P.read(full));
   assert(/đỉnh đầu/.test(a.cam), a.cam);
 });
+// ---------- Dáng mẫu: dẫn từng bước ----------
+const co = (lm, id, opt) => P.coach(lm, P.read(lm), id, opt);
+t('dáng mẫu: người đứng thẳng góc → bước 1 là xoay chéo', () => {
+  const r = co(full, 'pocket', 'full');
+  assert(r.i === 1 && r.n === 3 && /Xoay người chéo/.test(r.say), JSON.stringify(r));
+});
+t('Tay đút túi: đã xoay + tay trong túi → còn bước dồn trọng tâm; khuỵu gối → xong', () => {
+  const q = turned(), r = co(q, 'pocket', 'full');
+  assert(r.i === 3 && /Dồn trọng tâm/.test(r.say), JSON.stringify(r));
+  q[I.knR].x = 500; assert(co(q, 'pocket', 'full').done);
+});
+t('bán thân bỏ bước chân (không thấy chân)', () => {
+  const r = co(turned(), 'pocket', 'half');
+  assert(r.done && r.name === 'Tay đút túi', JSON.stringify(r));
+});
+t('Khoanh tay: tay chưa khoanh → nhắc; cổ tay bắt chéo trước ngực → xong', () => {
+  const q = turned(); assert(/Khoanh hai tay/.test(co(q, 'cross', 'half').say));
+  const q1 = turned(); q1[I.wrR] = { x: 545, y: 520, v: 1 }; assert(!co(q1, 'cross', 'half').done, 'mới một tay sang thì chưa phải khoanh');
+  q[I.wrL] = { x: 470, y: 520, v: 1 }; q[I.wrR] = { x: 545, y: 520, v: 1 }; // cổ tay trái (bên phải màn hình) sang trái và ngược lại
+  assert(co(q, 'cross', 'half').done);
+});
+t('Ngồi: đang đứng → nhắc ngồi; đùi nằm ngang → xong bước ngồi', () => {
+  const q = turned(); assert(/Ngồi xuống/.test(co(q, 'sit', 'full').say));
+  q[I.knL].y = 700; q[I.knR].y = 700; q[I.anL].y = 880; q[I.anR].y = 880;
+  assert(co(q, 'sit', 'full').done, JSON.stringify(co(q, 'sit', 'full')));
+});
+t('Nghiêng đầu + Mặt chếch ¾ trên ảnh cận mặt', () => {
+  const h = pts(HALF);
+  assert(/Nghiêng đầu/.test(co(h, 'tilt', 'face').say)); assert(/Quay mặt chếch/.test(co(h, 'quarter', 'face').say));
+  h[I.eyeL].y = 205; assert(co(h, 'tilt', 'face').done);
+  h[I.nose].x = 340; assert(co(h, 'quarter', 'face').done); // quay vừa phải
+  h[I.nose].x = 290; assert(!co(h, 'quarter', 'face').done); // quay hẳn thì không đạt
+});
+t('Tay chạm tóc: tay không thấy → nhắc; cổ tay lên sát đầu → xong', () => {
+  const h = pts(HALF); assert(/Xoay người chéo/.test(co(h, 'head', 'face').say)); // vai ảnh cận đang thẳng góc máy
+  h[I.shL].x = 450; h[I.shR].x = 200; assert(/vén tóc/.test(co(h, 'head', 'face').say));
+  h[I.wrL] = { x: 470, y: 120, v: 0.6 }; assert(co(h, 'head', 'face').done);
+});
+t('Đang bước đi: đứng nghiêm → nhắc bước', () => {
+  assert(/Bước một chân/.test(co(full, 'walk', 'full').say));
+  const q = pts(FULL); q[I.anR].y = 1100; assert(co(q, 'walk', 'full').done);
+});
+t('mỗi dáng có tên, lời "dùng khi nào", hình và bước hợp lệ; câu nói không dùng trái/phải', () => {
+  P.POSES.forEach((p) => {
+    assert(p.name && p.when && p.fig && p.for.length && p.steps.length, p.id);
+    const r = co(pts(HALF), p.id, p.for[0]); assert(r && !/trái|phải/.test(r.say || ''), p.id);
+  });
+});
 console.log(`\n${n}/${n} PASS`);

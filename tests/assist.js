@@ -84,7 +84,8 @@ function makeVideo(file) {
   console.log('nguoi', JSON.stringify(s1), JSON.stringify(s1b), JSON.stringify(s1c), JSON.stringify(s2));
   await p.screenshot({ path: OUT + '/a2-nguoi-buoc2.png' });
   assert.deepStrictEqual([s1.guide, s1.ratio, s1b.step.startsWith('Bước 1/3'), s1b.go, s1b.dock], ['thirds', '4:5', true, false, true], 'chọn Người: khung một phần ba 4:5, bước 1/3, nút Xong khoá tới khi kéo nút vào, bảng ở đáy');
-  assert(/Kéo nút "Người"/.test(s1b.msg) && /góc ô/.test(s1c.msg) && s1c.go, 'kéo nút vào rồi phải nhắc kéo góc ô và mở nút Xong: ' + s1c.msg);
+  // Người: lúc đầu app đang tải bộ tự nhận diện, câu nhắc vẫn chỉ cách kéo tay (video thử không có người nên đi đường kéo tay)
+  assert(/Kéo nút "Người"|kéo nút vào mặt/.test(s1b.msg) && /góc ô/.test(s1c.msg) && s1c.go, 'kéo nút vào rồi phải nhắc kéo góc ô và mở nút Xong: ' + s1c.msg);
   // ô vừa cỡ → nhảy thẳng bước 3; chủ thể dưới-trái, đích 1/3 trên-trái → lia máy sang TRÁI, CHÚC xuống
   assert(s2.step.startsWith('Bước 3/3') && s2.go && /sang trái/.test(s2.msg) && /chúc máy xuống/.test(s2.msg), 'chỉ sai hướng lia máy: ' + JSON.stringify(s2));
   // kiểu chụp: Toàn thân → khung 2:3, mắt cao hơn 1/3 (giữ trọn chân); Cận mặt → về 4:5

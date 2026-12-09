@@ -573,10 +573,17 @@
         if (o[3] && o[3].ratio) { setRatio(o[3].ratio); renderRatioChips(); }
         // vòng đích phải nằm trên điểm của khung đang vẽ
         if (o[3] && o[3].guide) { st.guide = o[3].guide; st.variant = 0; renderGuideChips(); }
+        if (a.pose && !Pose.POSES.find((x) => x.id === a.pose).for.includes(o[0])) a.pose = null; // dáng mẫu không hợp kiểu chụp mới
         renderAssistOpts(); updateAssist(); draw();
       };
       box.appendChild(b);
     });
+    // người chưa biết tạo dáng: chọn một dáng mẫu, app dẫn từng bước (thêm sau cùng nhưng đặt lên đầu hàng)
+    if (a.main && a.main.face && a.auto && a.auto !== 'off' && a.opt && Pose.POSES.some((x) => x.for.includes(a.opt[0]))) {
+      const b = document.createElement('button'), cur = a.pose && Pose.POSES.find((x) => x.id === a.pose);
+      b.className = 'chip' + (cur ? ' on' : ''); b.textContent = '🧍 ' + (cur ? cur.name : 'Gợi ý dáng');
+      b.onclick = openPoseSheet; box.prepend(b); // đứng đầu hàng: cuối hàng thì bị cuộn khuất
+    }
     // hướng nhìn/đi chỉ chọn ở bước 1 — thêm hàng ở bước sau thì bảng cao lên, che vòng đích
     const dbox = $('asDir'); dbox.innerHTML = '';
     if (a.s.dir && a.phase === 'place') [['L', '← Nhìn/đi sang trái'], ['R', 'Nhìn/đi sang phải →']].forEach(([d, t]) => {
@@ -704,7 +711,9 @@
         const goal = a.s.line ? 'vạch trắng trùng vạch vàng' : a.t.y == null ? 'chấm chạm vạch vàng' : 'chấm vào vòng vàng';
         msg = cap(parts.join(', ')) + ' cho tới khi ' + goal;
       }
-      a.model = adv && !a.lost ? adv.model : null;
+      // đã chọn dáng mẫu thì dẫn theo dáng đó thay cho lời góp ý chung
+      a.co = auto && a.lm && a.pose ? Pose.coach(a.lm, a.face, a.pose, a.opt[0]) : null;
+      a.model = a.co ? (a.co.done ? 'Đúng dáng rồi — giữ nguyên nhé' : a.co.say) : adv && !a.lost ? adv.model : null;
       if (a.lowTex && !a.lost && !auto) msg += ' · Chỗ vừa chọn hơi trơn, app khó bám — chạm vào chỗ có chi tiết rõ hơn';
       if (a.s.id === 'arch' && st.pitch != null && Math.abs(st.pitch) > 4) msg += ` · Máy đang ngửa/chúc ${Math.abs(st.pitch).toFixed(0)}° — giữ thẳng đứng để cột không chụm vào nhau`;
     }
@@ -723,7 +732,7 @@
     if ($('asTitle').textContent !== title) $('asTitle').textContent = title;
     if ($('asStep').textContent !== step) $('asStep').textContent = step;
     if ($('asMsg').textContent !== msg) $('asMsg').textContent = msg;
-    const pm = a.phase === 'guide' && a.model ? 'Người mẫu: ' + a.model : '';
+    const pm = a.phase !== 'guide' || !a.model ? '' : a.co ? `Dáng ${a.co.name} ${a.co.done ? '✓' : `(${a.co.i}/${a.co.n})`}: ${a.model}` : 'Người mẫu: ' + a.model;
     if ($('asPose').textContent !== pm) $('asPose').textContent = pm;
     $('asVoice').hidden = !a.auto || a.auto === 'off';
     sayPose(a);
@@ -963,7 +972,7 @@
     const now = Date.now(), t = a.model || '';
     if (t !== voice.text) { voice.text = t; voice.since = now; return; }
     if (now - voice.since < 1200) return;
-    if (t && (t !== voice.said || now - voice.at > 10000)) { speak(t); voice.said = t; voice.at = now; voice.okSaid = false; }
+    if (t && (t !== voice.said || (now - voice.at > 10000 && !/^Đúng dáng/.test(t)))) { speak(t); voice.said = t; voice.at = now; voice.okSaid = false; }
     // dáng đã ổn sau khi được nhắc, và máy đã căn xong → báo người mẫu giữ nguyên
     else if (!t && a.ok && !voice.okSaid) { speak('Đẹp rồi, giữ nguyên nhé'); voice.okSaid = true; voice.said = ''; voice.at = now; }
   }
@@ -976,6 +985,47 @@
     } else if (window.speechSynthesis) speechSynthesis.cancel();
     voice.said = ''; updateAssist();
   };
+
+  // Hình người que của dáng mẫu (đơn vị = chiều cao đầu, gốc giữa hai mắt); dáng chỉ cho cận mặt thì phóng to nửa trên
+  function drawStick(cx, p, W, H) {
+    const g = p.fig, top = -0.8, bot = p.for.includes('full') ? (g.sit ? 5.8 : 7.2) : 3.8;
+    const k = Math.min((H - 6) / (bot - top), W / 3.4), ox = W / 2 - (g.sit ? 0.5 * k : 0), X = (q) => ox + q[0] * k, Y = (q) => (q[1] - top) * k + 3;
+    const ln = (...qs) => { cx.beginPath(); qs.forEach((q, i) => (i ? cx.lineTo(X(q), Y(q)) : cx.moveTo(X(q), Y(q)))); cx.stroke(); };
+    const m = (a, b) => [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
+    cx.lineCap = cx.lineJoin = 'round'; cx.strokeStyle = '#e6e6e6'; cx.lineWidth = Math.max(2, k * 0.16);
+    cx.save(); cx.translate(X([0, 0]), Y([0, 0])); cx.rotate((g.tilt || 0) * Math.PI / 180);
+    cx.beginPath(); cx.ellipse(0, -0.03 * k, 0.38 * k, 0.53 * k, 0, 0, Math.PI * 2); cx.stroke();
+    if (!p.for.includes('full')) { // dáng mặt: vẽ mắt + mũi để thấy hướng mặt
+      cx.lineWidth = Math.max(1.5, k * 0.08); const n = (g.nose || 0) * k;
+      cx.beginPath(); cx.moveTo(-0.2 * k + n * 0.6, 0); cx.lineTo(-0.08 * k + n * 0.6, 0); cx.moveTo(0.08 * k + n * 0.6, 0); cx.lineTo(0.2 * k + n * 0.6, 0);
+      cx.moveTo(n, 0.05 * k); cx.lineTo(n + 0.04 * k, 0.22 * k); cx.stroke();
+    }
+    cx.restore();
+    const sm = m(g.sL, g.sR), hm = m(g.hL, g.hR);
+    ln([0, 0.5], sm); ln(g.sL, g.sR); ln(sm, hm); ln(g.hL, g.hR);
+    ln(g.sL, g.eL, g.wL); ln(g.sR, g.eR, g.wR); ln(g.hL, g.kL, g.aL); ln(g.hR, g.kR, g.aR);
+    if (g.sit) { cx.strokeStyle = '#8a8a8a'; ln([-0.9, 3.65], [1.1, 3.65], [1.1, 5.5]); }
+  }
+  function openPoseSheet() {
+    const a = st.assist, list = $('psList'), dpr = devicePixelRatio || 1; list.innerHTML = '';
+    Pose.POSES.filter((p) => p.for.includes(a.opt[0])).forEach((p, i) => {
+      const b = document.createElement('button');
+      b.className = 'grow' + (a.pose === p.id ? ' on' : '');
+      const c = document.createElement('canvas'); c.className = 'fig'; c.width = 78 * dpr; c.height = 104 * dpr;
+      const cx = c.getContext('2d'); cx.scale(dpr, dpr); cx.fillStyle = '#3a3a3a'; cx.fillRect(0, 0, 78, 104);
+      drawStick(cx, p, 78, 104);
+      const t = document.createElement('div');
+      t.innerHTML = `<b>${p.name}${i === 0 ? ' <span class="sug">dễ nhất</span>' : ''}</b><small>${p.when}</small>`;
+      b.append(c, t);
+      b.onclick = () => { a.pose = p.id; voice.said = ''; $('psheet').hidden = true; renderAssistOpts(); updateAssist(); };
+      list.appendChild(b);
+    });
+    $('psNone').hidden = !a.pose;
+    $('psheet').hidden = false;
+  }
+  $('psNone').onclick = () => { st.assist.pose = null; $('psheet').hidden = true; renderAssistOpts(); updateAssist(); };
+  $('psClose').onclick = () => ($('psheet').hidden = true);
+  $('psheet').onclick = (e) => { if (e.target === $('psheet')) $('psheet').hidden = true; };
 
   // Gợi ý khung theo ĐƯỜNG NÉT của cảnh (ảnh xám nhỏ g, rộng w, cao h) — không hiểu nội dung, nên chỉ là gợi ý.
   // Trả { id, why } hoặc null khi cảnh quá trơn.

@@ -1043,8 +1043,11 @@
     $('psheet').hidden = false;
   }
   const esc = (t) => String(t).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
-  // ---------- AI gợi ý dáng: gửi 1 ảnh nhỏ của khung đang ngắm khi người dùng bấm (khoá Gemini của họ, lưu trên máy) ----------
-  const KEY = 'kn-gemini-key', getKey = () => { try { return localStorage.getItem(KEY) || ''; } catch (e) { return ''; } };
+  // ---------- AI gợi ý dáng: gửi 1 ảnh nhỏ của khung đang ngắm khi người dùng bấm ----------
+  // Đi qua Apps Script của Meeting Translator (key Gemini nằm ở đó); kết nối = URL + token Meeting Translator đã lưu
+  // trên trình duyệt này. Bản trước lưu thẳng key Gemini ở 'kn-gemini-key' — xoá đi, trang không cầm key nữa.
+  try { localStorage.removeItem('kn-gemini-key'); } catch (e) {}
+  const mtConn = () => { try { const c = JSON.parse(localStorage.getItem('mt.connection') || 'null'); return c && c.url && c.token ? c : null; } catch (e) { return null; } };
   function frameJpeg() {
     const r = sourceRect(); if (!r) return null;
     const k = Math.min(1, 512 / Math.max(r.sw, r.sh)), c = document.createElement('canvas');
@@ -1052,26 +1055,28 @@
     c.getContext('2d').drawImage(video, r.sx, r.sy, r.sw, r.sh, 0, 0, c.width, c.height);
     return c.toDataURL('image/jpeg', 0.75).split(',')[1];
   }
+  const AI_ERR = {
+    UNAUTHORIZED: 'Token của Meeting Translator đã đổi — mở Meeting Translator, vào Cài đặt dán lại token, rồi thử lại.',
+    NO_API_KEY: 'Apps Script của Meeting Translator chưa có key Gemini — chạy setup() trong Apps Script.',
+    RATE_LIMIT: 'Đã chạm hạn mức gọi AI — chờ một lát rồi thử lại.',
+    BAD_DEPLOY: 'Apps Script trả về trang web thay vì dữ liệu — kiểm tra deploy của Meeting Translator (quyền "Anyone").',
+    TIMEOUT: 'AI trả lời quá lâu — mạng yếu? Thử lại sau.',
+    NETWORK: 'Không gọi được AI — kiểm tra mạng rồi thử lại.',
+    PARSE: 'AI trả lời không đúng dạng — bấm thử lại.',
+  };
   async function runAI() {
-    const a = st.assist, key = getKey(), btn = $('psAi'), msg = $('psAiMsg');
-    if (!key) { $('psKeyBox').hidden = false; $('psKey').focus(); return; }
+    const a = st.assist, conn = mtConn(), btn = $('psAi'), msg = $('psAiMsg');
+    if (!conn) { $('psKeyBox').hidden = false; return; }
     const img = frameJpeg(); if (!img) return;
     const opt = a.opt[0]; btn.disabled = true; msg.dataset.err = ''; msg.textContent = 'AI đang xem bối cảnh…';
     try {
-      a.ai = Object.assign(await Pose.askAI(key, img, opt), { opt });
+      a.ai = Object.assign(await Pose.askAI(conn, img, opt), { opt });
       if (st.assist === a && !$('psheet').hidden) openPoseSheet();
     } catch (e) {
-      msg.dataset.err = msg.textContent = e.message === 'key' ? 'Khoá Gemini không dùng được — dán lại khoá.' + (e.detail ? '\n(' + e.detail + ')' : '')
-        : e.message === 'timeout' ? 'AI trả lời quá lâu — mạng yếu? Thử lại sau.' : 'Không gọi được AI — kiểm tra mạng rồi thử lại.';
-      if (e.message === 'key') $('psKeyBox').hidden = false;
+      msg.dataset.err = msg.textContent = AI_ERR[e.code] || 'AI báo lỗi: ' + (e.detail || e.code);
     } finally { btn.disabled = false; }
   }
   $('psAi').onclick = runAI;
-  $('psKeySave').onclick = () => {
-    const v = $('psKey').value.trim(); if (!v) return;
-    try { localStorage.setItem(KEY, v); } catch (e) {}
-    $('psKey').value = ''; $('psKeyBox').hidden = true; runAI();
-  };
   $('psNone').onclick = () => { st.assist.pose = null; $('psheet').hidden = true; renderAssistOpts(); updateAssist(); };
   $('psClose').onclick = () => ($('psheet').hidden = true);
   $('psheet').onclick = (e) => { if (e.target === $('psheet')) $('psheet').hidden = true; };

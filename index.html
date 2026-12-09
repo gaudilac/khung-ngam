@@ -81,6 +81,9 @@
   /* thu gọn: chỉ còn câu chỉ hướng (+ nút kéo vào khung và nút Xong ở bước đặt vật — thiếu thì không đi tiếp được) */
   .assist.mini #asOpts, .assist.mini #asDir, .assist.mini .tipx { display: none; }
   .assist .msg { font-weight: 500; }
+  .assist .pmsg { margin-top: 4px; font-size: 13px; color: #ddd; }
+  .assist .pmsg:empty { display: none; }
+  .assist .h button.on { background: var(--accent); color: #111; }
   .assist.ok .msg { color: var(--ok); }
   .assist .opts { display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none; }
   .assist .opts:not(:empty) { margin-top: 8px; }
@@ -250,8 +253,9 @@
     <div id="level"><div class="ref"></div><div class="bar"></div><span class="deg"></span></div>
     <div class="tip" id="tip"></div>
     <div class="assist" id="assist" hidden>
-      <div class="h"><span><b id="asTitle"></b> <span id="asStep"></span></span><span class="btns"><button id="asMin" aria-label="Thu gọn hướng dẫn">–</button><button id="asClose" aria-label="Thoát hướng dẫn">✕</button></span></div>
+      <div class="h"><span><b id="asTitle"></b> <span id="asStep"></span></span><span class="btns"><button id="asVoice" aria-label="Đọc to lời chỉ dáng" hidden>🔈</button><button id="asMin" aria-label="Thu gọn hướng dẫn">–</button><button id="asClose" aria-label="Thoát hướng dẫn">✕</button></span></div>
       <div class="msg" id="asMsg"></div>
+      <div class="pmsg" id="asPose"></div>
       <div class="opts" id="asOpts"></div>
       <div class="opts" id="asDir"></div>
       <div class="opts" id="asTok"></div>
@@ -332,6 +336,7 @@
 <div class="toast" id="toast"></div>
 
 <script src="grade.js"></script>
+<script src="pose.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

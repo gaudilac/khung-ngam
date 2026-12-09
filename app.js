@@ -1021,21 +1021,57 @@
   }
   function openPoseSheet() {
     const a = st.assist, list = $('psList'), dpr = devicePixelRatio || 1; list.innerHTML = '';
-    Pose.POSES.filter((p) => p.for.includes(a.opt[0])).forEach((p, i) => {
+    // AI đã chọn thì dáng AI chọn lên đầu, kèm lý do
+    const ai = a.ai && a.ai.opt === a.opt[0] ? a.ai : null, rank = (p) => { const i = ai ? ai.picks.findIndex((x) => x.id === p.id) : -1; return i < 0 ? 9 : i; };
+    Pose.POSES.filter((p) => p.for.includes(a.opt[0])).sort((x, y) => rank(x) - rank(y)).forEach((p, i) => {
       const b = document.createElement('button');
       b.className = 'grow' + (a.pose === p.id ? ' on' : '');
       const c = document.createElement('canvas'); c.className = 'fig'; c.width = 78 * dpr; c.height = 104 * dpr;
       const cx = c.getContext('2d'); cx.scale(dpr, dpr); cx.fillStyle = '#3a3a3a'; cx.fillRect(0, 0, 78, 104);
       drawStick(cx, p, 78, 104);
       const t = document.createElement('div');
-      t.innerHTML = `<b>${p.name}${i === 0 ? ' <span class="sug">dễ nhất</span>' : ''}</b><small>${p.when}</small>`;
+      const pk = ai && ai.picks.find((x) => x.id === p.id);
+      t.innerHTML = `<b>${p.name}${pk ? ' <span class="sug">✨ AI chọn</span>' : !ai && i === 0 ? ' <span class="sug">dễ nhất</span>' : ''}</b>`
+        + (pk && pk.why ? `<span class="ai">${esc(pk.why)}</span>` : '') + `<small>${p.when}</small>`;
       b.append(c, t);
       b.onclick = () => { a.pose = p.id; voice.said = ''; $('psheet').hidden = true; renderAssistOpts(); updateAssist(); };
       list.appendChild(b);
     });
     $('psNone').hidden = !a.pose;
+    $('psAiMsg').textContent = ai ? (ai.tip ? '✨ ' + ai.tip : '') : $('psAiMsg').dataset.err || '';
+    $('psKeyBox').hidden = true;
     $('psheet').hidden = false;
   }
+  const esc = (t) => String(t).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
+  // ---------- AI gợi ý dáng: gửi 1 ảnh nhỏ của khung đang ngắm khi người dùng bấm (khoá Gemini của họ, lưu trên máy) ----------
+  const KEY = 'kn-gemini-key', getKey = () => { try { return localStorage.getItem(KEY) || ''; } catch (e) { return ''; } };
+  function frameJpeg() {
+    const r = sourceRect(); if (!r) return null;
+    const k = Math.min(1, 512 / Math.max(r.sw, r.sh)), c = document.createElement('canvas');
+    c.width = Math.round(r.sw * k); c.height = Math.round(r.sh * k);
+    c.getContext('2d').drawImage(video, r.sx, r.sy, r.sw, r.sh, 0, 0, c.width, c.height);
+    return c.toDataURL('image/jpeg', 0.75).split(',')[1];
+  }
+  async function runAI() {
+    const a = st.assist, key = getKey(), btn = $('psAi'), msg = $('psAiMsg');
+    if (!key) { $('psKeyBox').hidden = false; $('psKey').focus(); return; }
+    const img = frameJpeg(); if (!img) return;
+    const opt = a.opt[0]; btn.disabled = true; msg.dataset.err = ''; msg.textContent = 'AI đang xem bối cảnh…';
+    try {
+      a.ai = Object.assign(await Pose.askAI(key, img, opt), { opt });
+      if (st.assist === a && !$('psheet').hidden) openPoseSheet();
+    } catch (e) {
+      msg.dataset.err = msg.textContent = e.message === 'key' ? 'Khoá Gemini không dùng được — dán lại khoá.' + (e.detail ? '\n(' + e.detail + ')' : '')
+        : e.message === 'timeout' ? 'AI trả lời quá lâu — mạng yếu? Thử lại sau.' : 'Không gọi được AI — kiểm tra mạng rồi thử lại.';
+      if (e.message === 'key') $('psKeyBox').hidden = false;
+    } finally { btn.disabled = false; }
+  }
+  $('psAi').onclick = runAI;
+  $('psKeySave').onclick = () => {
+    const v = $('psKey').value.trim(); if (!v) return;
+    try { localStorage.setItem(KEY, v); } catch (e) {}
+    $('psKey').value = ''; $('psKeyBox').hidden = true; runAI();
+  };
   $('psNone').onclick = () => { st.assist.pose = null; $('psheet').hidden = true; renderAssistOpts(); updateAssist(); };
   $('psClose').onclick = () => ($('psheet').hidden = true);
   $('psheet').onclick = (e) => { if (e.target === $('psheet')) $('psheet').hidden = true; };

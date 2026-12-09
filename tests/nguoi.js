@@ -101,6 +101,20 @@ async function makeVideo(b, file) {
   assert.strictEqual(said2, said.length, 'cùng một câu không được đọc lặp liên tục');
   console.log('PASS đọc to:', JSON.stringify(said));
 
+  // 4b) người chưa biết tạo dáng: mở thẻ dáng mẫu (hình người que), chọn "Tay đút túi" → dẫn từng bước, câu đọc to theo dáng
+  await chip('#asOpts .chip', '🧍'); await sleep(300);
+  const ps = await p.evaluate(() => ({ open: !psheet.hidden, names: [...document.querySelectorAll('#psList .grow b')].map((b) => b.textContent), drawn: [...document.querySelectorAll('#psList canvas')].every((c) => { const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data; let n = 0; for (let i = 0; i < d.length; i += 4) if (d[i] > 200) n++; return n > 40; }) }));
+  assert(ps.open && ps.names.length >= 4 && /dễ nhất/.test(ps.names[0]) && ps.drawn, JSON.stringify(ps));
+  await p.screenshot({ path: OUT + '/n4-chon-dang.png' });
+  await p.evaluate(() => [...document.querySelectorAll('#psList .grow')].find((b) => b.textContent.startsWith('Tay đút túi')).click());
+  await sleep(2200);
+  const s4 = await trang();
+  assert(/^Dáng Tay đút túi \(1\/3\): Xoay người chéo/.test(s4.pose), s4.pose);
+  const said4 = await p.evaluate(() => window.__said);
+  assert(/Xoay người chéo/.test(said4[said4.length - 1]), JSON.stringify(said4));
+  console.log('PASS dáng mẫu:', ps.names.join(' · '), '→', s4.pose);
+  await p.screenshot({ path: OUT + '/n5-dan-dang.png' });
+
   // 5) chạm vào khung ngắm không giành chủ thể khỏi máy
   const r = await p.evaluate(() => { const r = stage.getBoundingClientRect(); return { x: r.left, y: r.top, w: r.width, h: r.height }; });
   await p.touchscreen.tap(r.x + r.w * 0.8, r.y + r.h * 0.8); await sleep(400);

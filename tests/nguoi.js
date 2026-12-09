@@ -102,6 +102,7 @@ async function makeVideo(b, file) {
   console.log('PASS đọc to:', JSON.stringify(said));
 
   // 4b) người chưa biết tạo dáng: mở thẻ dáng mẫu (hình người que), chọn "Tay đút túi" → dẫn từng bước, câu đọc to theo dáng
+  const vien0 = await p.evaluate(() => document.getElementById('overlay').toDataURL());
   await chip('#asOpts .chip', '🧍'); await sleep(300);
   const ps = await p.evaluate(() => ({ open: !psheet.hidden, names: [...document.querySelectorAll('#psList .grow b')].map((b) => b.textContent), drawn: [...document.querySelectorAll('#psList canvas')].every((c) => { const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data; let n = 0; for (let i = 0; i < d.length; i += 4) if (d[i] > 200) n++; return n > 40; }) }));
   assert(ps.open && ps.names.length >= 4 && /dễ nhất/.test(ps.names[0]) && ps.drawn, JSON.stringify(ps));
@@ -109,6 +110,8 @@ async function makeVideo(b, file) {
   await p.evaluate(() => [...document.querySelectorAll('#psList .grow')].find((b) => b.textContent.startsWith('Tay đút túi')).click());
   await sleep(2200);
   const s4 = await trang();
+  // viền canh khung đổi theo dáng mẫu (không còn là viền dáng đứng nghiêm)
+  assert.notStrictEqual(await p.evaluate(() => document.getElementById('overlay').toDataURL()), vien0, 'viền canh khung không đổi theo dáng mẫu');
   assert(/^Dáng Tay đút túi \(1\/3\): Xoay người chéo/.test(s4.pose), s4.pose);
   const said4 = await p.evaluate(() => window.__said);
   assert(/Xoay người chéo/.test(said4[said4.length - 1]), JSON.stringify(said4));

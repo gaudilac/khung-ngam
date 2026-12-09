@@ -49,11 +49,13 @@ async function makeVideo(b, file) {
     // speechSynthesis là getter chỉ đọc: gán thẳng bị bỏ qua im lặng
     Object.defineProperty(window, 'speechSynthesis', { value: { getVoices: () => [{ lang: 'vi-VN', name: 'giả' }], cancel() {}, speak(u) { window.__said.push(u.text); } } });
     window.SpeechSynthesisUtterance = function (t) { this.text = t; };
+    try { if (!sessionStorage.getItem('daDatKeyCu')) { localStorage.setItem('kn-gemini-key', 'AIza-key-cu'); sessionStorage.setItem('daDatKeyCu', '1'); } } catch (e) { /* trang không có bộ nhớ (about:blank) */ }
   });
   await p.setViewport({ width: 390, height: 844, deviceScaleFactor: 2, isMobile: true, hasTouch: true });
   await p.goto(URL, { waitUntil: 'networkidle0' });
   await p.waitForFunction(() => !document.getElementById('shutter').disabled, { timeout: 8000 });
   await sleep(500);
+  assert.strictEqual(await p.evaluate(() => localStorage.getItem('kn-gemini-key')), null, 'key Gemini cũ phải bị xoá khỏi trình duyệt');
   const chip = (sel, txt) => p.evaluate((s, t) => [...document.querySelectorAll(s)].find((c) => c.textContent.startsWith(t)).click(), sel, txt);
   const trang = () => p.evaluate(() => { const a = KN.st.assist; return { auto: a.auto, phase: a.phase, step: asStep.textContent, msg: asMsg.textContent, pose: asPose.textContent, p: a.pts[0], box: a.box, dir: a.dir, voice: !asVoice.hidden }; });
 
@@ -118,35 +120,36 @@ async function makeVideo(b, file) {
   console.log('PASS dáng mẫu:', ps.names.join(' · '), '→', s4.pose);
   await p.screenshot({ path: OUT + '/n5-dan-dang.png' });
 
-  // 4c) AI gợi ý dáng (Gemini GIẢ — chặn request): chưa có khoá → hiện ô dán khoá; có khoá → gửi 1 ảnh nhỏ,
-  // dáng AI chọn lên đầu kèm lý do + mẹo; khoá sai → báo dán lại
-  const reqs = []; let mode = 'ok';
+  // 4c) AI gợi ý dáng qua Apps Script của Meeting Translator (GIẢ — chặn request): chưa kết nối → chỉ đường sang Meeting Translator,
+  // không gửi gì; có kết nối (mt.connection) → gửi 1 ảnh nhỏ + token, dáng AI chọn lên đầu kèm lý do + mẹo; token sai → báo dán lại
+  const GAS = 'https://script.google.com/macros/s/GIA-THU/exec', reqs = []; let mode = 'ok';
   await p.setRequestInterception(true);
   p.on('request', (rq) => {
-    if (!rq.url().includes('generativelanguage.googleapis.com')) return rq.continue();
-    if (rq.method() === 'OPTIONS') return rq.respond({ status: 204, headers: { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*', 'access-control-allow-methods': 'POST' } });
-    reqs.push({ url: rq.url(), key: rq.headers()['x-goog-api-key'], body: JSON.parse(rq.postData()) });
+    if (!rq.url().startsWith(GAS)) return rq.continue();
+    reqs.push({ type: rq.headers()['content-type'], body: JSON.parse(rq.postData()) });
     const H = { 'access-control-allow-origin': '*', 'content-type': 'application/json' };
-    if (mode === 'bad') return rq.respond({ status: 400, headers: H, body: JSON.stringify({ error: { message: 'API key not valid' } }) });
-    rq.respond({ status: 200, headers: H, body: JSON.stringify({ candidates: [{ content: { parts: [{ text: JSON.stringify({ picks: [{ id: 'sit', why: 'Phía sau có bờ tường thấp để ngồi' }, { id: 'walk', why: 'Lối đi rộng' }], tip: 'Ngồi lệch về bên trái, quay mặt về phía sáng' }) }] } }] }) });
+    if (mode === 'bad') return rq.respond({ status: 200, headers: H, body: JSON.stringify({ ok: false, error: 'UNAUTHORIZED', message: 'Token không đúng.' }) });
+    rq.respond({ status: 200, headers: H, body: JSON.stringify({ ok: true, text: JSON.stringify({ picks: [{ id: 'sit', why: 'Phía sau có bờ tường thấp để ngồi' }, { id: 'walk', why: 'Lối đi rộng' }], tip: 'Ngồi lệch về phía trái ảnh, quay mặt về phía sáng' }) }) });
   });
+  // bản trước lưu thẳng key Gemini: mở lại trang phải xoá nó
   await chip('#asOpts .chip', '🧍'); await sleep(200);
-  await p.click('#psAi'); await sleep(200);
-  assert(await p.evaluate(() => !psKeyBox.hidden), 'chưa có khoá phải hiện ô dán khoá');
-  assert.strictEqual(reqs.length, 0, 'chưa có khoá mà đã gửi ảnh');
-  await p.type('#psKey', 'khoa-thu-123'); await p.click('#psKeySave');
+  await p.click('#psAi'); await sleep(300);
+  assert(await p.evaluate(() => !psKeyBox.hidden && /meeting-translator/.test(psMt.href)), 'chưa kết nối phải chỉ sang Meeting Translator');
+  assert.strictEqual(reqs.length, 0, 'chưa kết nối mà đã gửi ảnh');
+  await p.evaluate((u) => localStorage.setItem('mt.connection', JSON.stringify({ url: u, token: 'token-thu-123' })), GAS);
+  await p.click('#psAi');
   await p.waitForFunction(() => /AI chọn/.test(psList.textContent), { timeout: 10000 });
-  const ai = await p.evaluate(() => ({ first: [...document.querySelectorAll('#psList .grow b')].slice(0, 2).map((b) => b.textContent), why: document.querySelector('#psList .grow .ai').textContent, tip: psAiMsg.textContent, keyBox: !psKeyBox.hidden }));
-  const rq0 = reqs[0], part = rq0.body.contents[0].parts;
-  assert(/gemini/.test(rq0.url) && rq0.key === 'khoa-thu-123' && part[1].inline_data.mime_type === 'image/jpeg' && part[1].inline_data.data.length > 1000, 'request sai');
-  assert(/Toàn thân/.test(part[0].text), 'lời nhắn phải nói kiểu chụp đang chọn');
-  assert(/^Ngồi/.test(ai.first[0]) && /^Đang bước đi/.test(ai.first[1]) && /bờ tường/.test(ai.why) && /Ngồi lệch/.test(ai.tip) && !ai.keyBox, JSON.stringify(ai));
-  console.log('PASS AI gợi ý dáng:', ai.first.join(' · '), '|', ai.why, '|', ai.tip, '| ảnh gửi', Math.round(part[1].inline_data.data.length * 0.75 / 1024), 'KB');
+  const ai = await p.evaluate(() => ({ first: [...document.querySelectorAll('#psList .grow b')].slice(0, 2).map((b) => b.textContent), why: document.querySelector('#psList .grow .ai').textContent, tip: psAiMsg.textContent, box: !psKeyBox.hidden }));
+  const rq0 = reqs[0].body;
+  assert(/^text\/plain/.test(reqs[0].type), 'phải gửi text/plain (Apps Script không trả lời preflight)');
+  assert(rq0.action === 'vision' && rq0.token === 'token-thu-123' && rq0.mimeType === 'image/jpeg' && rq0.image.length > 1000 && /Toàn thân/.test(rq0.prompt), 'request sai');
+  assert(!JSON.stringify(rq0).includes('AIza') && !('key' in rq0), 'trang không được gửi key Gemini');
+  assert(/^Ngồi/.test(ai.first[0]) && /^Đang bước đi/.test(ai.first[1]) && /bờ tường/.test(ai.why) && /Ngồi lệch/.test(ai.tip) && !ai.box, JSON.stringify(ai));
+  console.log('PASS AI gợi ý dáng qua Apps Script:', ai.first.join(' · '), '|', ai.why, '|', ai.tip, '| ảnh gửi', Math.round(rq0.image.length * 0.75 / 1024), 'KB');
   await p.screenshot({ path: OUT + '/n6-ai-goi-y.png' });
   mode = 'bad'; await p.click('#psAi');
-  await p.waitForFunction(() => /Khoá Gemini không dùng được/.test(psAiMsg.textContent), { timeout: 10000 });
-  assert(await p.evaluate(() => !psKeyBox.hidden));
-  console.log('PASS khoá sai → báo dán lại khoá');
+  await p.waitForFunction(() => /Token của Meeting Translator/.test(psAiMsg.textContent), { timeout: 10000 });
+  console.log('PASS token sai → chỉ cách dán lại');
   await p.evaluate(() => (psheet.hidden = true));
   await p.setRequestInterception(false);
 

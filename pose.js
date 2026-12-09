@@ -84,5 +84,76 @@
     return out;
   }
 
-  root.Pose = { load, detect, read, advise, angle, I };
+  // ---------- Dáng mẫu cho người chưa biết tạo dáng ----------
+  // Mỗi dáng: hình người que (fig, đơn vị = chiều cao đầu, gốc giữa hai mắt, nhìn từ phía người chụp) + các bước.
+  // Bước: ok(c) trả true/false, hoặc null khi không thấy phần người đó (vd bán thân không thấy chân) → bỏ qua.
+  // Câu nói KHÔNG dùng trái/phải: người mẫu đứng ngược chiều người chụp, nói "tay trái" là dễ nhầm — "một tay" là đủ.
+  const STAND = { sL: [-0.75, 1.1], sR: [0.75, 1.1], eL: [-0.9, 2.3], wL: [-0.95, 3.4], eR: [0.9, 2.3], wR: [0.95, 3.4],
+    hL: [-0.45, 3.4], hR: [0.45, 3.4], kL: [-0.45, 5.1], kR: [0.45, 5.1], aL: [-0.45, 6.8], aR: [0.45, 6.8] };
+  const fig = (o) => Object.assign({}, STAND, o);
+  const TURN = { sL: [-0.5, 1.1], sR: [0.55, 1.15], hL: [-0.35, 3.4], hR: [0.4, 3.4] }; // xoay chéo: vai hẹp lại
+  const REST = { kL: [-0.35, 5.1], aL: [-0.35, 6.8], kR: [0.05, 5.1], aR: [0.3, 6.8] }; // dồn trọng tâm, một gối khuỵu
+  function ctxOf(lm, f) {
+    const P = (k) => lm[I[k]], H = f.H, see = (...k) => k.every((x) => P(x).v > 0.5);
+    const knee = see('hipL', 'knL', 'anL', 'hipR', 'knR', 'anR') ? Math.min(angle(P('hipL'), P('knL'), P('anL')), angle(P('hipR'), P('knR'), P('anR'))) : null;
+    const cx = (P('shL').x + P('shR').x) / 2;
+    const onHip = (s) => see('sh' + s, 'el' + s, 'wr' + s, 'hip' + s) && D(P('wr' + s), P('hip' + s)) < 0.9 * H
+      && angle(P('sh' + s), P('el' + s), P('wr' + s)) < 140 && Math.abs(P('el' + s).x - cx) > Math.abs(P('sh' + s).x - cx) + 0.1 * H;
+    return { P, H, f, see, knee, cx, onHip };
+  }
+  const st = {
+    turned: { say: 'Xoay người chéo khoảng 45 độ, mặt vẫn hướng về máy', ok: (c) => c.see('shL', 'shR') ? D(c.P('shL'), c.P('shR')) < 1.15 * c.H : null },
+    knee: { say: 'Dồn trọng tâm vào chân sau, chân trước hơi khuỵu gối', ok: (c) => c.knee == null ? null : c.knee < 165 },
+    hip: { say: 'Đặt một tay lên hông, khuỷu tay mở ra ngoài', ok: (c) => c.onHip('L') || c.onHip('R') },
+    pocket: { say: 'Cho hai tay vào túi, hoặc móc ngón cái vào túi — vai thả lỏng', ok: (c) => c.see('wrL', 'wrR', 'hipL', 'hipR', 'elL', 'elR', 'shL', 'shR')
+      ? ['L', 'R'].every((s) => D(c.P('wr' + s), c.P('hip' + s)) < 0.9 * c.H && angle(c.P('sh' + s), c.P('el' + s), c.P('wr' + s)) < 165) : false },
+    cross: { say: 'Khoanh hai tay trước ngực, vai thả lỏng', ok: (c) => {
+      if (!c.see('wrL', 'wrR', 'shL', 'shR')) return false;
+      const P = c.P, mid = (w) => w.y > Math.min(P('shL').y, P('shR').y) && w.y < Math.max(P('shL').y, P('shR').y) + 2.6 * c.H;
+      // khoanh tay: mỗi cổ tay sang phía vai bên kia của thân
+      return mid(P('wrL')) && mid(P('wrR')) && (P('wrL').x - c.cx) * (P('shR').x - c.cx) > 0 && (P('wrR').x - c.cx) * (P('shL').x - c.cx) > 0;
+    } },
+    head: { say: 'Đưa một tay lên vén tóc hoặc chạm hờ cằm — tay nhẹ thôi, đừng tì vào má', ok: (c) => ['L', 'R'].some((s) => {
+      const w = c.P('wr' + s), sh = c.P('sh' + s);
+      return w.v > 0.3 && Math.hypot(w.x - c.f.eye.x, w.y - c.f.eye.y) < 1.4 * c.H && w.y < sh.y;
+    }) },
+    walk: { say: 'Bước một chân lên trước như đang đi chậm, nhìn xuống đất hoặc nhìn ra xa', ok: (c) => c.see('anL', 'anR')
+      ? Math.abs(c.P('anL').y - c.P('anR').y) > 0.25 * c.H || (c.knee != null && c.knee < 160) : null },
+    sit: { say: 'Ngồi xuống bậc thềm, ghế hoặc bờ tường, lưng thẳng', ok: (c) => c.see('hipL', 'hipR', 'knL', 'knR')
+      ? Math.abs((c.P('knL').y + c.P('knR').y) / 2 - (c.P('hipL').y + c.P('hipR').y) / 2) < 0.9 * c.H : false },
+    tilt: { say: 'Nghiêng đầu nhẹ sang một bên', ok: (c) => {
+      const a = c.P('eyeL'), b = c.P('eyeR');
+      return Math.abs(Math.atan2(a.y - b.y, Math.abs(a.x - b.x))) * 180 / Math.PI > 6;
+    } },
+    // quay chếch vừa phải: chính diện thì mặt bè, quay hẳn thì mất một mắt
+    quarter: { say: 'Quay mặt chếch nhẹ sang một bên (đừng quay hẳn), mắt vẫn nhìn vào máy', ok: (c) => Math.abs(c.f.turn) > 0.12 && Math.abs(c.f.turn) < 0.45 },
+  };
+  // xếp theo độ dễ: dáng đầu mỗi kiểu chụp là dáng "không biết gì cũng làm được"
+  const POSES = [
+    { id: 'hip', name: 'Chống hông', for: ['half', 'full'], steps: ['turned', 'hip', 'knee'],
+      when: 'Hợp mọi dáng người — trông tự tin, eo gọn hơn.', fig: fig(Object.assign({}, TURN, REST, { eL: [-1.25, 2.1], wL: [-0.5, 3.2], eR: [0.75, 2.3], wR: [0.7, 3.4] })) },
+    { id: 'pocket', name: 'Tay đút túi', for: ['half', 'full'], steps: ['turned', 'pocket', 'knee'],
+      when: 'Không biết để tay đâu thì chọn dáng này. Hợp áo khoác, quần jeans.', fig: fig(Object.assign({}, TURN, REST, { eL: [-0.85, 2.3], wL: [-0.4, 3.3], eR: [0.85, 2.3], wR: [0.45, 3.3] })) },
+    { id: 'walk', name: 'Đang bước đi', for: ['full'], steps: ['walk'],
+      when: 'Tự nhiên nhất cho người ngại máy: đi chậm qua lại, bật hẹn giờ hoặc bấm liên tục.', fig: fig({ eL: [-0.8, 2.3], wL: [-0.6, 3.3], eR: [0.85, 2.2], wR: [1.05, 3.1], kL: [-0.35, 5], aL: [-0.55, 6.7], kR: [0.25, 5.1], aR: [0.35, 7.1] }) },
+    { id: 'cross', name: 'Khoanh tay', for: ['half', 'full'], steps: ['turned', 'cross'],
+      when: 'Chân dung đi làm, trông chắc chắn. Nhớ cười nhẹ — khoanh tay mặt lạnh trông khó gần.', fig: fig(Object.assign({}, TURN, { eL: [-0.75, 2.4], wL: [0.35, 2.15], eR: [0.75, 2.4], wR: [-0.35, 2.15] })) },
+    { id: 'sit', name: 'Ngồi', for: ['full'], steps: ['sit', 'turned'],
+      when: 'Ngồi bậc thềm, ghế, bờ tường. Người chụp hạ máy xuống ngang tầm mắt người ngồi.', fig: fig({ sit: true, hL: [-0.2, 3.4], hR: [0.2, 3.4], kL: [1.3, 3.5], kR: [1.5, 3.6], aL: [1.3, 5.2], aR: [1.5, 5.3], wL: [-0.3, 3.4], eL: [-0.85, 2.4], wR: [1.2, 3.4], eR: [0.9, 2.4] }) },
+    { id: 'head', name: 'Tay chạm tóc', for: ['face', 'half'], steps: ['turned', 'head'],
+      when: 'Chân dung mềm mại, tay có việc để làm nên đỡ gượng.', fig: fig(Object.assign({}, TURN, { eR: [1.05, 1.6], wR: [0.45, 0.1] })) },
+    { id: 'quarter', name: 'Mặt chếch ¾', for: ['face', 'half'], steps: ['quarter'],
+      when: 'Mặt thon và có khối hơn nhìn thẳng. Dễ — chỉ quay mặt một chút.', fig: fig({ nose: 0.22 }) },
+    { id: 'tilt', name: 'Nghiêng đầu', for: ['face', 'half'], steps: ['tilt'],
+      when: 'Trông dịu và thân thiện hơn đầu thẳng đứng.', fig: fig({ tilt: 12 }) },
+  ];
+  // bước đầu tiên chưa đạt của dáng mẫu: { name, i, n, say } — làm đủ thì { name, done: true }
+  function coach(lm, f, id, opt) {
+    const p = POSES.find((x) => x.id === id); if (!p) return null;
+    const c = ctxOf(lm, f), steps = p.steps.filter((k) => !(k === 'knee' && opt !== 'full'));
+    for (let i = 0; i < steps.length; i++) if (st[steps[i]].ok(c) === false) return { name: p.name, i: i + 1, n: steps.length, say: st[steps[i]].say };
+    return { name: p.name, done: true };
+  }
+
+  root.Pose = { load, detect, read, advise, angle, coach, POSES, I };
 })(typeof window !== 'undefined' ? window : globalThis);

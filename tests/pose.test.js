@@ -118,4 +118,18 @@ t('mỗi dáng có tên, lời "dùng khi nào", hình và bước hợp lệ; c
     const r = co(pts(HALF), p.id, p.for[0]); assert(r && !/trái|phải/.test(r.say || ''), p.id);
   });
 });
+// ---------- AI gợi ý dáng: lời nhắn + đọc câu trả lời ----------
+t('lời nhắn AI chỉ liệt kê dáng hợp kiểu chụp', () => {
+  const f = P.aiPrompt('face');
+  assert(/- quarter:/.test(f) && !/- sit:/.test(f) && /Cận mặt/.test(f));
+});
+t('đọc câu trả lời AI: bỏ id lạ, id trùng, dáng không hợp kiểu chụp; cắt lý do quá dài; bỏ rào ```json', () => {
+  const r = P.aiParse('```json\n' + JSON.stringify({ picks: [{ id: 'sit', why: 'Có bậc thềm' }, { id: 'bay', why: 'bịa' }, { id: 'sit', why: 'trùng' }, { id: 'quarter', why: 'không hợp toàn thân' }, { id: 'walk', why: 'x'.repeat(300) }], tip: 'Đứng quay lưng về nắng' }) + '\n```', 'full');
+  assert.deepStrictEqual(r.picks.map((p) => p.id), ['sit', 'walk']);
+  assert(r.picks[1].why.length === 120 && r.tip === 'Đứng quay lưng về nắng');
+});
+t('câu trả lời hỏng hoặc không có dáng hợp lệ → null', () => {
+  assert.strictEqual(P.aiParse('không phải json', 'full'), null);
+  assert.strictEqual(P.aiParse('{"picks":[{"id":"bay"}]}', 'full'), null);
+});
 console.log(`\n${n}/${n} PASS`);
